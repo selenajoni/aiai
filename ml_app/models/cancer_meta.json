@@ -1,0 +1,39 @@
+{
+  "scenario": "癌症复发诊断 (二分类)",
+  "best_algo": "GradientBoosting",
+  "metric_for_selection": "F1 (类别不平衡, 优于 accuracy)",
+  "n_samples": 142,
+  "pos_rate": 0.5,
+  "test_size": 0.2,
+  "candidates": {
+    "LogisticRegression": {
+      "accuracy": 0.7931034482758621,
+      "f1": 0.7692307692307693,
+      "precision": 0.8333333333333334,
+      "recall": 0.7142857142857143,
+      "auc": 0.9190476190476191
+    },
+    "RandomForest": {
+      "accuracy": 0.7241379310344828,
+      "f1": 0.6923076923076923,
+      "precision": 0.75,
+      "recall": 0.6428571428571429,
+      "auc": 0.7904761904761904
+    },
+    "GradientBoosting": {
+      "accuracy": 0.8275862068965517,
+      "f1": 0.8148148148148148,
+      "precision": 0.8461538461538461,
+      "recall": 0.7857142857142857,
+      "auc": 0.9142857142857144
+    },
+    "KNN": {
+      "accuracy": 0.8275862068965517,
+      "f1": 0.8,
+      "precision": 0.9090909090909091,
+      "recall": 0.7142857142857143,
+      "auc": 0.819047619047619
+    }
+  },
+  "selection_reason": "针对癌症复发(正例)与未复发(负例)的二分类问题, 共训练 4 种算法: LogisticRegression / RandomForest / GradientBoosting / KNN。考虑到正负样本比例不均衡 (正例占比 50.00%), 模型选择以 F1 为主要指标 (兼顾 Precision 与 Recall) 而非 Accuracy。经评估, GradientBoosting 在测试集 F1=0.8148, AUC=0.9143, 表现最优, 故选为最终模型。"
+}

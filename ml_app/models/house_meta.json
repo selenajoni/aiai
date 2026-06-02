@@ -1,0 +1,28 @@
+{
+  "scenario": "房屋价格预测 (回归)",
+  "best_algo": "RandomForest",
+  "metric_for_selection": "测试集 R² (越大越好)",
+  "n_samples": 399,
+  "test_size": 0.2,
+  "candidates": {
+    "LinearRegression": {
+      "r2_test": 0.4632041299568308,
+      "r2_train": 0.5897415977025564,
+      "rmse_test": 9.859065041512151,
+      "mae_test": 6.649192630305011
+    },
+    "RandomForest": {
+      "r2_test": 0.6187959566316266,
+      "r2_train": 0.9537136228203686,
+      "rmse_test": 8.308256539052929,
+      "mae_test": 5.375082492559531
+    },
+    "GradientBoosting": {
+      "r2_test": 0.6062181597346918,
+      "r2_train": 0.9777091218934256,
+      "rmse_test": 8.444209331810052,
+      "mae_test": 5.274867115362147
+    }
+  },
+  "selection_reason": "对 LinearRegression / RandomForest / GradientBoosting 三种回归算法 以 80%/20% 划分训练集与测试集，使用同一随机种子保证可比性。线性模型对特征做标准化处理，树模型直接使用原始尺度。按测试集 R² 比较, RandomForest 最高 (0.6188), RMSE=8.308, 对该地区房价的非线性走势拟合效果最佳, 故选为最优模型。"
+}
