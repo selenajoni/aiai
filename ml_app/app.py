@@ -164,6 +164,49 @@ def download_df_button(df, filename, label="下载结果 CSV"):
     st.download_button(label, data=csv, file_name=filename, mime="text/csv")
 
 
+# 指标英文 -> 中文显示映射 (用于对比表列名 / KPI 卡片)
+METRIC_CN = {
+    "silhouette":        "轮廓系数",
+    "calinski_harabasz": "CH指数",
+    "inertia":           "簇内误差",
+    "r2_test":           "测试集R²",
+    "r2_train":          "训练集R²",
+    "rmse_test":         "测试集均方根误差",
+    "mae_test":          "测试集平均绝对误差",
+    "accuracy":          "准确率",
+    "f1":                "F1分数",
+    "precision":         "精确率",
+    "recall":            "召回率",
+    "auc":               "AUC值",
+}
+
+
+def cn_metric(name):
+    """把单个英文指标名转成中文, 未收录的原样返回"""
+    return METRIC_CN.get(name, name)
+
+
+# 选择理由/选择指标文本里出现的英文术语 -> 中文
+_SEL_TEXT_CN = [
+    ("Silhouette Score", "轮廓系数"),
+    ("Silhouette", "轮廓系数"),
+    ("Accuracy", "准确率"),
+    ("accuracy", "准确率"),
+    ("Precision", "精确率"),
+    ("Recall", "召回率"),
+    ("F1", "F1分数"),
+]
+
+
+def cn_text(s):
+    """把一段说明文本里的英文指标术语替换为中文"""
+    if not s:
+        return s
+    for en, zh in _SEL_TEXT_CN:
+        s = s.replace(en, zh)
+    return s
+
+
 # =============================================================================
 # 侧边栏
 # =============================================================================
@@ -277,7 +320,7 @@ def page_scenario1():
     # 顶部指标
     c1, c2, c3, c4 = st.columns(4)
     kpi(c1, "最优算法", meta["best_algo"])
-    kpi(c2, "Silhouette",
+    kpi(c2, "轮廓系数",
         f"{meta['candidates'][meta['best_algo']]['silhouette']:.4f}")
     kpi(c3, "训练样本", meta["n_samples"])
     kpi(c4, "已分群学生", db.count_table("student_cluster"))
@@ -424,7 +467,7 @@ def page_scenario2():
     best = meta["best_algo"]
     kpi(c1, "最优算法", best)
     kpi(c2, "测试集 R²", f"{meta['candidates'][best]['r2_test']:.4f}")
-    kpi(c3, "测试集 RMSE", f"{meta['candidates'][best]['rmse_test']:.3f}")
+    kpi(c3, "测试集均方根误差", f"{meta['candidates'][best]['rmse_test']:.3f}")
     kpi(c4, "已预测房屋", db.count_table("house_price"))
 
     tab1, tab2, tab3, tab4 = st.tabs(
@@ -588,9 +631,9 @@ def page_scenario3():
     c1, c2, c3, c4 = st.columns(4)
     best = meta["best_algo"]
     kpi(c1, "最优算法", best)
-    kpi(c2, "F1 Score", f"{meta['candidates'][best]['f1']:.4f}")
+    kpi(c2, "F1分数", f"{meta['candidates'][best]['f1']:.4f}")
     auc = meta["candidates"][best].get("auc")
-    kpi(c3, "AUC", f"{auc:.4f}" if auc else "N/A")
+    kpi(c3, "AUC值", f"{auc:.4f}" if auc else "N/A")
     kpi(c4, "已诊断病例", db.count_table("cancer_diagnosis"))
 
     tab1, tab2, tab3 = st.tabs(["🧑‍⚕️ 单条录入", "📁 批量上传", "🔍 数据查询"])
@@ -789,11 +832,11 @@ def page_models():
         with c1:
             st.markdown(f"**最优算法**: <span class='badge badge-info'>"
                         f"{meta['best_algo']}</span>", unsafe_allow_html=True)
-            st.markdown(f"**选择指标**: {meta['metric_for_selection']}")
+            st.markdown(f"**选择指标**: {cn_text(meta['metric_for_selection'])}")
             st.markdown(f"**训练样本量**: {meta['n_samples']}")
         with c2:
             st.markdown("**选择理由**:")
-            st.info(meta["selection_reason"])
+            st.info(cn_text(meta["selection_reason"]))
 
         # 算法对比表
         rows = []
@@ -801,7 +844,7 @@ def page_models():
             row = {"算法": algo}
             for k, v in m.items():
                 if isinstance(v, (int, float)) and v is not None:
-                    row[k] = round(v, 4)
+                    row[cn_metric(k)] = round(v, 4)
             rows.append(row)
         cmp_df = pd.DataFrame(rows)
 
