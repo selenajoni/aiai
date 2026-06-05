@@ -23,6 +23,14 @@ import config
 import train_models as tm
 from database import get_db
 
+# 地图点选 (经纬度合并选取); 未安装时回退为手动输入
+try:
+    import folium
+    from streamlit_folium import st_folium
+    HAS_FOLIUM = True
+except ImportError:
+    HAS_FOLIUM = False
+
 # 中文字体
 for f in ["Microsoft YaHei", "SimHei", "Noto Sans CJK SC",
           "WenQuanYi Zen Hei", "DejaVu Sans"]:
@@ -122,13 +130,25 @@ def get_db_cached():
 
 
 def ensure_models():
-    """首次启动时若模型不存在则自动训练"""
+    """首次启动时若模型不存在则自动训练;
+    若模型文件存在但因 sklearn 版本不兼容无法加载, 也自动重训。"""
     needed = [config.SCORE_MODEL_FILE, config.HOUSE_MODEL_FILE,
               config.CANCER_MODEL_FILE]
     if not all(os.path.exists(p) for p in needed):
         with st.spinner("首次启动: 正在训练三套机器学习模型, 请稍候 (约 10~30 秒) …"):
             tm.train_all()
         st.success("✅ 模型训练完成")
+        return
+
+    # 模型文件存在: 校验能否正常加载 (规避跨 sklearn 版本的 pickle 不兼容)
+    try:
+        tm.load_score_model()
+        tm.load_house_model()
+        tm.load_cancer_model()
+    except Exception:
+        with st.spinner("检测到模型文件与当前环境不兼容, 正在重新训练 …"):
+            tm.train_all()
+        st.success("✅ 模型已按当前环境重新训练")
 
 
 def load_meta(meta_file):
@@ -205,6 +225,102 @@ def cn_text(s):
     for en, zh in _SEL_TEXT_CN:
         s = s.replace(en, zh)
     return s
+
+
+# 算法英文名 -> 中文名映射
+ALGO_CN = {
+    "K-Means":            "K均值聚类",
+    "Agglomerative":      "层次聚类",
+    "DBSCAN":             "DBSCAN密度聚类",
+    "LinearRegression":   "线性回归",
+    "RandomForest":       "随机森林",
+    "GradientBoosting":   "梯度提升树",
+    "LogisticRegression": "逻辑回归",
+    "KNN":                "K近邻",
+    "DecisionTree":       "决策树",
+    "SVC":                "支持向量机",
+}
+
+
+def cn_algo(name):
+    """算法英文名转中文, 未收录的原样返回"""
+    return ALGO_CN.get(name, name)
+
+
+# =============================================================================
+# 评估可视化 (matplotlib)
+# =============================================================================
+def plot_elbow(elbow):
+    """聚类: 肘部法则 (Inertia) + 轮廓系数随 K 变化"""
+    ks = elbow["k"]
+    fig, ax1 = plt.subplots(figsize=(5.5, 3.2))
+    ax1.plot(ks, elbow["inertia"], "o-", color="#2563eb", label="簇内误差")
+    ax1.set_xlabel("簇数 K")
+    ax1.set_ylabel("簇内误差 (Inertia)", color="#2563eb")
+    ax1.tick_params(axis="y", labelcolor="#2563eb")
+    ax1.axvline(config.N_CLUSTERS, color="#94a3b8", ls="--", lw=1)
+
+    ax2 = ax1.twinx()
+    sil = [s if s is not None else np.nan for s in elbow["silhouette"]]
+    ax2.plot(ks, sil, "s-", color="#f59e0b", label="轮廓系数")
+    ax2.set_ylabel("轮廓系数", color="#f59e0b")
+    ax2.tick_params(axis="y", labelcolor="#f59e0b")
+    ax1.set_title(f"肘部法则 (虚线 = 选定 K={config.N_CLUSTERS})")
+    fig.tight_layout()
+    return fig
+
+
+def plot_regression_scatter(ev):
+    """回归: 预测值 vs 真实值散点"""
+    y_true = np.array(ev["y_true"])
+    y_pred = np.array(ev["y_pred"])
+    fig, ax = plt.subplots(figsize=(5.0, 4.2))
+    ax.scatter(y_true, y_pred, alpha=0.6, color="#2563eb", edgecolor="white", s=45)
+    lo = min(y_true.min(), y_pred.min())
+    hi = max(y_true.max(), y_pred.max())
+    ax.plot([lo, hi], [lo, hi], "--", color="#ef4444", lw=1.5, label="理想 (y=x)")
+    ax.set_xlabel("真实房价")
+    ax.set_ylabel("预测房价")
+    ax.set_title("预测值 vs 真实值")
+    ax.legend()
+    fig.tight_layout()
+    return fig
+
+
+def plot_confusion_matrix(cm):
+    """分类: 混淆矩阵热力图"""
+    cm = np.array(cm)
+    fig, ax = plt.subplots(figsize=(4.2, 3.8))
+    im = ax.imshow(cm, cmap="Blues")
+    labels = ["无复发", "复发"]
+    ax.set_xticks([0, 1]); ax.set_xticklabels(labels)
+    ax.set_yticks([0, 1]); ax.set_yticklabels(labels)
+    ax.set_xlabel("预测类别")
+    ax.set_ylabel("真实类别")
+    ax.set_title("混淆矩阵")
+    thresh = cm.max() / 2.0
+    for i in range(cm.shape[0]):
+        for j in range(cm.shape[1]):
+            ax.text(j, i, str(cm[i, j]), ha="center", va="center",
+                    color="white" if cm[i, j] > thresh else "#0f172a",
+                    fontsize=14, fontweight="bold")
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    fig.tight_layout()
+    return fig
+
+
+def plot_roc(roc):
+    """分类: ROC 曲线"""
+    fig, ax = plt.subplots(figsize=(4.6, 4.2))
+    ax.plot(roc["fpr"], roc["tpr"], color="#2563eb", lw=2,
+            label=f"ROC (AUC={roc['auc']:.3f})")
+    ax.plot([0, 1], [0, 1], "--", color="#94a3b8", lw=1, label="随机猜测")
+    ax.set_xlabel("假正率 (FPR)")
+    ax.set_ylabel("真正率 (TPR)")
+    ax.set_title("ROC 曲线")
+    ax.legend(loc="lower right")
+    fig.tight_layout()
+    return fig
 
 
 # =============================================================================
@@ -319,7 +435,7 @@ def page_scenario1():
 
     # 顶部指标
     c1, c2, c3, c4 = st.columns(4)
-    kpi(c1, "最优算法", meta["best_algo"])
+    kpi(c1, "最优算法", cn_algo(meta["best_algo"]))
     kpi(c2, "轮廓系数",
         f"{meta['candidates'][meta['best_algo']]['silhouette']:.4f}")
     kpi(c3, "训练样本", meta["n_samples"])
@@ -465,7 +581,7 @@ def page_scenario2():
 
     c1, c2, c3, c4 = st.columns(4)
     best = meta["best_algo"]
-    kpi(c1, "最优算法", best)
+    kpi(c1, "最优算法", cn_algo(best))
     kpi(c2, "测试集 R²", f"{meta['candidates'][best]['r2_test']:.4f}")
     kpi(c3, "测试集均方根误差", f"{meta['candidates'][best]['rmse_test']:.3f}")
     kpi(c4, "已预测房屋", db.count_table("house_price"))
@@ -475,17 +591,41 @@ def page_scenario2():
 
     # ---------------- 单条 ----------------
     with tab1:
+        DEFAULT_LAT, DEFAULT_LNG = 24.97, 121.54
+
+        # 第一步: 经纬度合并选取 —— 在地图上点击即可自动获取坐标
+        if HAS_FOLIUM:
+            st.markdown("**第一步 · 在地图上点击选择房屋位置** (经纬度自动获取, 无需手填)")
+            sel_lat, sel_lng = st.session_state.get(
+                "sc2_latlng", (DEFAULT_LAT, DEFAULT_LNG))
+            fmap = folium.Map(location=[sel_lat, sel_lng], zoom_start=13)
+            folium.Marker([sel_lat, sel_lng], tooltip="当前选定位置",
+                          icon=folium.Icon(color="blue", icon="home",
+                                           prefix="fa")).add_to(fmap)
+            map_state = st_folium(fmap, height=360, key="sc2_map")
+            if map_state and map_state.get("last_clicked"):
+                sel_lat = map_state["last_clicked"]["lat"]
+                sel_lng = map_state["last_clicked"]["lng"]
+                st.session_state["sc2_latlng"] = (sel_lat, sel_lng)
+            st.info(f"📍 已选坐标 → 纬度 {sel_lat:.5f}，经度 {sel_lng:.5f}")
+        else:
+            st.warning("未安装 streamlit-folium, 暂以手动方式输入坐标。"
+                       "安装后可直接在地图上点选: `pip install streamlit-folium folium`")
+            cc1, cc2 = st.columns(2)
+            sel_lat = cc1.number_input("纬度", 24.0, 26.0, DEFAULT_LAT, format="%.5f")
+            sel_lng = cc2.number_input("经度", 120.0, 122.0, DEFAULT_LNG, format="%.5f")
+
+        # 第二步: 其余房屋参数
+        st.markdown("**第二步 · 填写房屋参数并预测**")
         with st.form("sc2_one"):
             c1, c2, c3 = st.columns(3)
             hid = c1.text_input("房屋编号", value="30001")
             age = c2.number_input("房龄 (年)", 0.0, 100.0, 15.0, 0.1)
             dist = c3.number_input("距最近捷运站 (米)", 0.0, 10000.0, 500.0, 1.0)
-            c1, c2, c3 = st.columns(3)
-            stores = c1.number_input("附近便利店数量", 0, 20, 5)
-            lat = c2.number_input("纬度", 24.0, 26.0, 24.97, format="%.5f")
-            lng = c3.number_input("经度", 120.0, 122.0, 121.54, format="%.5f")
+            stores = st.number_input("附近便利店数量", 0, 20, 5)
             submit = st.form_submit_button("🚀 预测价格", type="primary")
         if submit:
+            lat, lng = sel_lat, sel_lng
             df = pd.DataFrame([{
                 "house_id": hid,
                 "X2 house age": age,
@@ -502,7 +642,7 @@ def page_scenario2():
                 <b>房屋 {hid}</b> 预测单价: 
                 <span style="font-size:1.6rem;color:#2563eb;font-weight:700;">
                 {price:.2f}</span> (每平米)<br>
-                <small style="color:#64748b">基于 {best} 模型, 
+                <small style="color:#64748b">基于 {cn_algo(best)} 模型,
                 测试集 R² = {meta['candidates'][best]['r2_test']:.4f}</small>
                 </div>""", unsafe_allow_html=True)
 
@@ -630,7 +770,7 @@ def page_scenario3():
 
     c1, c2, c3, c4 = st.columns(4)
     best = meta["best_algo"]
-    kpi(c1, "最优算法", best)
+    kpi(c1, "最优算法", cn_algo(best))
     kpi(c2, "F1分数", f"{meta['candidates'][best]['f1']:.4f}")
     auc = meta["candidates"][best].get("auc")
     kpi(c3, "AUC值", f"{auc:.4f}" if auc else "N/A")
@@ -831,7 +971,7 @@ def page_models():
         c1, c2 = st.columns([1, 1])
         with c1:
             st.markdown(f"**最优算法**: <span class='badge badge-info'>"
-                        f"{meta['best_algo']}</span>", unsafe_allow_html=True)
+                        f"{cn_algo(meta['best_algo'])}</span>", unsafe_allow_html=True)
             st.markdown(f"**选择指标**: {cn_text(meta['metric_for_selection'])}")
             st.markdown(f"**训练样本量**: {meta['n_samples']}")
         with c2:
@@ -841,7 +981,7 @@ def page_models():
         # 算法对比表
         rows = []
         for algo, m in meta["candidates"].items():
-            row = {"算法": algo}
+            row = {"算法": cn_algo(algo)}
             for k, v in m.items():
                 if isinstance(v, (int, float)) and v is not None:
                     row[cn_metric(k)] = round(v, 4)
@@ -850,11 +990,37 @@ def page_models():
 
         # 最优算法标记
         def _highlight(row):
-            if row["算法"] == meta["best_algo"]:
+            if row["算法"] == cn_algo(meta["best_algo"]):
                 return ["background-color:#dbeafe; font-weight:600"] * len(row)
             return [""] * len(row)
         st.dataframe(cmp_df.style.apply(_highlight, axis=1),
                      use_container_width=True)
+
+        # 评估可视化
+        st.markdown("**📈 模型评估可视化**")
+        if "elbow" in meta:                       # 场景一: 肘部图
+            pc1, pc2 = st.columns([3, 2])
+            with pc1:
+                st.pyplot(plot_elbow(meta["elbow"]))
+            with pc2:
+                st.caption("肘部法则: 随着 K 增大簇内误差持续下降, 在 K=4 "
+                           "附近趋于平缓 (肘部), 同时轮廓系数较高, 故选 K=4。")
+        if "eval_scatter" in meta:                # 场景二: 预测 vs 真实
+            pc1, pc2 = st.columns([3, 2])
+            with pc1:
+                st.pyplot(plot_regression_scatter(meta["eval_scatter"]))
+            with pc2:
+                st.caption("点越贴近红色对角线 (y=x), 说明预测越准确。"
+                           "整体分布在对角线附近, 与 R² 指标一致。")
+        if "confusion_matrix" in meta and "roc" in meta:   # 场景三: 混淆矩阵 + ROC
+            pc1, pc2 = st.columns(2)
+            with pc1:
+                st.pyplot(plot_confusion_matrix(meta["confusion_matrix"]))
+            with pc2:
+                st.pyplot(plot_roc(meta["roc"]))
+            st.caption("混淆矩阵展示四类预测结果 (对角线为预测正确); "
+                       "ROC 曲线越靠左上、AUC 越接近 1, 分类能力越强。")
+
         st.markdown("<br>", unsafe_allow_html=True)
 
 

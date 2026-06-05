@@ -20,7 +20,7 @@ from sklearn.metrics import (silhouette_score, calinski_harabasz_score,
                              mean_squared_error, mean_absolute_error,
                              r2_score, accuracy_score, f1_score,
                              precision_score, recall_score, roc_auc_score,
-                             confusion_matrix, classification_report)
+                             roc_curve, confusion_matrix, classification_report)
 from sklearn.model_selection import train_test_split, cross_val_score
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.linear_model import LinearRegression, LogisticRegression
@@ -134,6 +134,15 @@ def train_scenario1(train_csv=None):
             f"故选为最优模型。"
         ),
     }
+
+    # 肘部法则数据 (供前端画 肘部图 / 轮廓系数随 K 变化图)
+    ks, inertias, sils = list(range(1, 9)), [], []
+    for k in ks:
+        km_k = KMeans(n_clusters=k, n_init=10, random_state=42).fit(Xs)
+        inertias.append(float(km_k.inertia_))
+        sils.append(float(silhouette_score(Xs, km_k.labels_)) if k >= 2 else None)
+    meta["elbow"] = {"k": ks, "inertia": inertias, "silhouette": sils}
+
     with open(config.SCORE_META_FILE, "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     return meta
@@ -253,6 +262,15 @@ def train_scenario2(train_csv=None):
             f"对该地区房价的非线性走势拟合效果最佳, 故选为最优模型。"
         ),
     }
+
+    # 预测值 vs 真实值数据 (供前端画 回归散点图)
+    x_te = X_test_s if best_pack["needs_scale"] else X_test
+    pred_te = best_pack["model"].predict(x_te)
+    meta["eval_scatter"] = {
+        "y_true": [float(v) for v in y_test],
+        "y_pred": [float(v) for v in pred_te],
+    }
+
     with open(config.HOUSE_META_FILE, "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     return meta
@@ -367,6 +385,20 @@ def train_scenario3(train_txt=None):
             f"表现最优, 故选为最终模型。"
         ),
     }
+
+    # 混淆矩阵 + ROC 曲线数据 (供前端画 分类评估图)
+    best_pipe = best_pack["model"]
+    pred = best_pipe.predict(X_test)
+    proba = best_pipe.predict_proba(X_test)[:, 1]
+    cm = confusion_matrix(y_test, pred)
+    fpr, tpr, _ = roc_curve(y_test, proba)
+    meta["confusion_matrix"] = cm.tolist()
+    meta["roc"] = {
+        "fpr": [float(v) for v in fpr],
+        "tpr": [float(v) for v in tpr],
+        "auc": float(roc_auc_score(y_test, proba)),
+    }
+
     with open(config.CANCER_META_FILE, "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     return meta
